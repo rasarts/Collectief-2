@@ -1,0 +1,310 @@
+
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Accelerometer Zender</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    padding: 25px;
+    font-family: Arial, sans-serif;
+    background: #101827;
+    color: white;
+    text-align: center;
+}
+
+.container {
+    max-width: 450px;
+    margin: 30px auto;
+    padding: 25px;
+    background: #1e293b;
+    border-radius: 18px;
+}
+
+h1 {
+    font-size: 25px;
+}
+
+.value {
+    font-size: 22px;
+    margin: 12px;
+    color: #38bdf8;
+}
+
+button {
+    width: 100%;
+    padding: 16px;
+    margin-top: 12px;
+    border: none;
+    border-radius: 10px;
+    font-size: 17px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+#start {
+    background: #22c55e;
+    color: white;
+}
+
+#stop {
+    background: #ef4444;
+    color: white;
+}
+
+#status {
+    margin-top: 20px;
+    padding: 15px;
+    background: #334155;
+    border-radius: 10px;
+}
+
+input {
+    width: 100%;
+    padding: 12px;
+    margin: 8px 0;
+    border-radius: 8px;
+    border: none;
+    font-size: 16px;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>📱 Accelerometer Zender</h1>
+
+<p>Verbind deze telefoon met de ontvanger.</p>
+
+<label>Kamer / verbindingscode</label>
+<input id="room" value="testkamer">
+
+<label>Bewegingsdrempel (m/s²)</label>
+<input id="threshold" type="number" value="3" step="0.5">
+
+<div class="value">
+X: <span id="x">0</span><br>
+Y: <span id="y">0</span><br>
+Z: <span id="z">0</span>
+</div>
+
+<div class="value">
+Bewegingssterkte: <span id="strength">0</span>
+</div>
+
+<button id="start">START METEN</button>
+<button id="stop">STOP METEN</button>
+
+<div id="status">Niet verbonden</div>
+
+</div>
+
+<script type="module">
+
+import { initializeApp }
+from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+
+import {
+    getDatabase,
+    ref,
+    set
+}
+from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+import {
+    getAuth,
+    signInAnonymously
+}
+from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+
+// ==================================
+// FIREBASE CONFIGURATIE
+// VERVANG DEZE GEGEVENS
+// ==================================
+
+const firebaseConfig = {
+    apiKey: "JOUW_API_KEY",
+    authDomain: "JOUW_PROJECT.firebaseapp.com",
+    databaseURL: "JOUW_DATABASE_URL",
+    projectId: "JOUW_PROJECT_ID",
+    storageBucket: "JOUW_PROJECT.firebasestorage.app",
+    messagingSenderId: "JOUW_SENDER_ID",
+    appId: "JOUW_APP_ID"
+};
+
+
+// ==================================
+// FIREBASE VERBINDING
+// ==================================
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const auth = getAuth(app);
+
+let running = false;
+let lastSignal = 0;
+let room = "";
+let motionHandler = null;
+
+
+// ==================================
+// VERBINDEN MET FIREBASE
+// ==================================
+
+async function connect() {
+    await signInAnonymously(auth);
+}
+
+
+// ==================================
+// SIGNAAL VERSTUREN
+// ==================================
+
+async function sendSignal(strength) {
+
+    const now = Date.now();
+
+    // Maximaal één signaal per 800 ms
+    if (now - lastSignal < 800) return;
+
+    lastSignal = now;
+
+    const signal = {
+        event: "MOVEMENT",
+        strength: Number(strength.toFixed(2)),
+        timestamp: now
+    };
+
+    await set(
+        ref(db, "rooms/" + room + "/signal"),
+        signal
+    );
+
+    document.getElementById("status").innerText =
+        "SIGNAL VERSTUURD!";
+}
+
+
+// ==================================
+// START METEN
+// ==================================
+
+document.getElementById("start").addEventListener("click", async () => {
+
+    if (running) return;
+
+    try {
+
+        // iPhone toestemming aanvragen
+        if (
+            typeof DeviceMotionEvent !== "undefined" &&
+            typeof DeviceMotionEvent.requestPermission === "function"
+        ) {
+            const permission =
+                await DeviceMotionEvent.requestPermission();
+
+            if (permission !== "granted") {
+                throw new Error("Bewegingssensor toestemming geweigerd");
+            }
+        }
+
+        room = document.getElementById("room").value.trim();
+
+        if (!room) {
+            throw new Error("Vul een kamernaam in");
+        }
+
+        await connect();
+
+        running = true;
+
+        document.getElementById("status").innerText =
+            "Verbonden - meten gestart";
+
+        const threshold = () =>
+            Number(document.getElementById("threshold").value);
+
+        motionHandler = async (event) => {
+
+            const acceleration =
+                event.acceleration || event.accelerationIncludingGravity;
+
+            if (!acceleration) return;
+
+            const x = acceleration.x || 0;
+            const y = acceleration.y || 0;
+            const z = acceleration.z || 0;
+
+            document.getElementById("x").innerText = x.toFixed(2);
+            document.getElementById("y").innerText = y.toFixed(2);
+            document.getElementById("z").innerText = z.toFixed(2);
+
+            // Bewegingssterkte berekenen
+            const strength = Math.sqrt(
+                x*x + y*y + z*z
+            );
+
+            document.getElementById("strength").innerText =
+                strength.toFixed(2);
+
+            // Drempel overschreden?
+            if (strength >= threshold()) {
+                try {
+                    await sendSignal(strength);
+                } catch (error) {
+                    document.getElementById("status").innerText =
+                        "Verzendfout: " + error.message;
+                }
+            }
+
+        };
+
+        window.addEventListener("devicemotion", motionHandler);
+
+    } catch (error) {
+
+        running = false;
+
+        document.getElementById("status").innerText =
+            "Fout: " + error.message;
+
+    }
+
+});
+
+
+// ==================================
+// STOP METEN
+// ==================================
+
+document.getElementById("stop").addEventListener("click", () => {
+
+    running = false;
+
+    if (motionHandler) {
+        window.removeEventListener(
+            "devicemotion",
+            motionHandler
+        );
+    }
+
+    document.getElementById("status").innerText =
+        "Meten gestopt";
+
+});
+
+</script>
+
+</body>
+</html>
