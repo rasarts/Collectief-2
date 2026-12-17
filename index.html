@@ -1,0 +1,243 @@
+
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Signaal Ontvanger</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    padding: 25px;
+    font-family: Arial, sans-serif;
+    background: #101827;
+    color: white;
+    text-align: center;
+    transition: background 0.2s;
+}
+
+.container {
+    max-width: 450px;
+    margin: 30px auto;
+    padding: 25px;
+    background: #1e293b;
+    border-radius: 18px;
+}
+
+#signal {
+    margin: 25px 0;
+    padding: 35px 10px;
+    background: #334155;
+    border-radius: 15px;
+    font-size: 24px;
+    font-weight: bold;
+}
+
+button, input {
+    width: 100%;
+    padding: 15px;
+    margin-top: 12px;
+    border: none;
+    border-radius: 10px;
+    font-size: 16px;
+}
+
+button {
+    background: #22c55e;
+    color: white;
+    font-weight: bold;
+}
+
+#status {
+    margin-top: 20px;
+    color: #38bdf8;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>📲 Signaal Ontvanger</h1>
+
+<p>Deze telefoon wacht op een signaal.</p>
+
+<label>Kamer / verbindingscode</label>
+<input id="room" value="testkamer">
+
+<button id="connect">VERBINDEN</button>
+
+<div id="signal">
+    WACHTEN...
+</div>
+
+<p id="strength">Geen bewegingsgegevens</p>
+
+<p id="timestamp">Geen signaal ontvangen</p>
+
+<div id="status">Niet verbonden</div>
+
+</div>
+
+
+<script type="module">
+
+import { initializeApp }
+from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+
+import {
+    getDatabase,
+    ref,
+    onValue
+}
+from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+import {
+    getAuth,
+    signInAnonymously
+}
+from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+
+// ==================================
+// FIREBASE CONFIGURATIE
+// VERVANG DEZE GEGEVENS
+// ==================================
+
+const firebaseConfig = {
+    apiKey: "JOUW_API_KEY",
+    authDomain: "JOUW_PROJECT.firebaseapp.com",
+    databaseURL: "JOUW_DATABASE_URL",
+    projectId: "JOUW_PROJECT_ID",
+    storageBucket: "JOUW_PROJECT.firebasestorage.app",
+    messagingSenderId: "JOUW_SENDER_ID",
+    appId: "JOUW_APP_ID"
+};
+
+
+// ==================================
+// FIREBASE VERBINDING
+// ==================================
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const auth = getAuth(app);
+
+let unsubscribe = null;
+let lastTimestamp = 0;
+
+
+// ==================================
+// ONTVANGST
+// ==================================
+
+document.getElementById("connect").addEventListener("click", async () => {
+
+    try {
+
+        const room =
+            document.getElementById("room").value.trim();
+
+        if (!room) {
+            throw new Error("Vul een kamernaam in");
+        }
+
+        if (unsubscribe) {
+            unsubscribe();
+            unsubscribe = null;
+        }
+
+        await signInAnonymously(auth);
+
+        document.getElementById("status").innerText =
+            "Verbonden - wachten op signalen";
+
+        const signalRef = ref(
+            db,
+            "rooms/" + room + "/signal"
+        );
+
+        // Luister naar nieuwe signalen
+        unsubscribe = onValue(signalRef, (snapshot) => {
+
+            if (!snapshot.exists()) return;
+
+            const data = snapshot.val();
+
+            // Negeer een oud signaal bij het verbinden
+            if (data.timestamp <= lastTimestamp) return;
+
+            lastTimestamp = data.timestamp;
+
+            if (data.event === "MOVEMENT") {
+
+                receiveSignal(data);
+
+            }
+
+        }, (error) => {
+
+            document.getElementById("status").innerText =
+                "Leesfout: " + error.message;
+
+        });
+
+    } catch (error) {
+
+        document.getElementById("status").innerText =
+            "Fout: " + error.message;
+
+    }
+
+});
+
+
+// ==================================
+// SIGNAAL VERWERKEN
+// ==================================
+
+function receiveSignal(data) {
+
+    document.body.style.background = "#15803d";
+
+    document.getElementById("signal").innerText =
+        "BEWEGING GEDETECTEERD!";
+
+    document.getElementById("strength").innerText =
+        "Bewegingssterkte: " + data.strength + " m/s²";
+
+    document.getElementById("timestamp").innerText =
+        "Ontvangen: " +
+        new Date(data.timestamp).toLocaleTimeString();
+
+    document.getElementById("status").innerText =
+        "Signaal succesvol ontvangen";
+
+    // Telefoon laten trillen
+    if (navigator.vibrate) {
+        navigator.vibrate(300);
+    }
+
+    // Na 1 seconde terug naar normaal
+    setTimeout(() => {
+
+        document.body.style.background = "#101827";
+
+        document.getElementById("signal").innerText =
+            "WACHTEN OP SIGNAAL...";
+
+    }, 1000);
+
+}
+
+</script>
+
+</body>
+</html>
